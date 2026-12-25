@@ -42,6 +42,8 @@ pub struct Config {
     pub modo: Modo,
     pub manter_carregado: bool,
     pub copiar_sozinho: bool,
+    /// Transcrever os audios que o usuario baixar do WhatsApp (ver vigia.rs).
+    pub vigiar: bool,
     pub usar_gpu: bool,
     /// 0 = igual ao Windows, 1 = claro, 2 = escuro.
     pub tema: i32,
@@ -58,6 +60,7 @@ impl Default for Config {
             modo: Modo::Rapido,
             manter_carregado: true,
             copiar_sozinho: false,
+            vigiar: true,
             usar_gpu: true,
             tema: 0,
             atalho: 0,

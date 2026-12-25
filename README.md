@@ -16,6 +16,7 @@ Programa para Windows 10 (versão 1809 ou mais nova) e 11, de 64 bits, que trans
 ## Usar
 
 - **Compartilhar (Windows 11):** no WhatsApp ou no Explorador de Arquivos, escolha "Compartilhar" no áudio e depois "Transcritor". Se falhar, o motivo fica em `%LOCALAPPDATA%\Transcritor\compartilhar-erro.txt`.
+- **Sozinho:** baixe o áudio no WhatsApp deste computador. O Transcritor percebe o arquivo novo, transcreve em segundo plano e avisa por notificação; clique nela para ver o texto. Ele olha a pasta do WhatsApp para Windows e a de Downloads (nesta, só arquivos com nome dado pelo WhatsApp). Para desligar: Ajustes, "Transcrever áudios baixados do WhatsApp".
 - Arraste os áudios para a janela, copie o arquivo e pressione Ctrl+V, use "Escolher áudios" ou clique com o botão direito no arquivo e escolha "Abrir com" > "Transcritor".
 - `Ctrl + Shift + F9` mostra ou esconde a janela a partir de qualquer programa. Dá para trocar em Ajustes.
 - O programa inicia com o Windows e fica em segundo plano, ao lado do relógio. Para mudar, desmarque a opção no instalador ou desligue "Iniciar com o Windows" nos ajustes.

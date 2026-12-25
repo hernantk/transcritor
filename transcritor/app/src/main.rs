@@ -7,9 +7,11 @@ mod historico;
 mod idioma;
 mod modelos;
 mod motor;
+mod notificacao;
 #[cfg(feature = "teste")]
 mod roteiro;
 mod sistema;
+mod vigia;
 
 use config::{Config, Modo};
 use fila::{Evento, Fila, Pedido};
@@ -22,7 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 slint::include_modules!();
 
@@ -41,6 +43,8 @@ struct Item {
     info: String,
     /// Registro correspondente no historico; 0 = nenhum.
     registro: i64,
+    /// Chegou pela vigia: avisa por notificacao, sem abrir a janela.
+    sozinho: bool,
 }
 
 struct Estado {
@@ -60,6 +64,8 @@ struct Estado {
     chegando: Vec<PathBuf>,
     espera_chegada: Timer,
     espera_aviso: Timer,
+    /// Audios que entraram ha pouco, para nao repetir o que chega por dois caminhos.
+    vistos: Vec<(vigia::Impressao, Instant, i64)>,
     /// Textos ja copiados automaticamente nesta rodada da fila.
     copiados: Vec<String>,
     parar_download: Arc<AtomicBool>,
@@ -127,6 +133,7 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
     app.set_preciso(config.modo == Modo::Preciso);
     app.set_manter(config.manter_carregado);
     app.set_copiar_sozinho(config.copiar_sozinho);
+    app.set_vigiar(config.vigiar);
     app.set_usar_gpu(config.usar_gpu);
     app.set_tema(config.tema);
     app.set_atalho(config.atalho.clamp(0, sistema::ATALHOS.len() as i32 - 1));
@@ -148,6 +155,7 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
         chegando: Vec::new(),
         espera_chegada: Timer::default(),
         espera_aviso: Timer::default(),
+        vistos: Vec::new(),
         copiados: Vec::new(),
         parar_download: Arc::new(AtomicBool::new(false)),
         config,
@@ -175,6 +183,7 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
         }
         s.chegaram(arquivos, 350);
     });
+    vigia::iniciar(|p, i| na_interface(move |s| s.chegou_sozinho(p, i)));
 
     if !escondido {
         mostrar_janela();
@@ -191,6 +200,7 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
     });
     slint::run_event_loop_until_quit()?;
     fila.encerrar();
+    notificacao::limpar();
     com(|s| s.guardar_tamanho());
     Ok(())
 }
@@ -386,6 +396,17 @@ fn mostrar_janela() {
     j.window().with_winit_window(|w| w.focus_window());
 }
 
+/// Clique na notificacao: mostra a janela com o audio aberto.
+fn abrir_item(id: i64) {
+    mostrar_janela();
+    com(|s| {
+        if s.itens.iter().any(|i| i.id == id) {
+            s.janela.global::<App>().set_aba(0);
+            s.selecionar(id);
+        }
+    });
+}
+
 /// Aplica o tema ao conteudo e a barra de titulo. 0 = igual ao Windows, 1 = claro, 2 = escuro.
 fn pintar(j: &Janela, tema: i32) {
     j.invoke_aplicar_tema(tema);
@@ -446,36 +467,85 @@ impl Estado {
             self.copiados.clear();
         }
         self.seguir = true;
-        let primeiro = self.proximo_id;
-        let pode = modelos::grupo_pronto(Grupo::Rapido);
+        let (mut primeiro, mut repetido) = (None, false);
         for p in v {
-            let id = self.proximo_id;
-            self.proximo_id += 1;
-            let nome = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
-            let espera = if pode { "Na fila" } else { "Esperando o download" };
-            self.itens.push(Item {
-                id,
-                arquivo: p.clone(),
-                nome,
-                situacao: Situacao::Esperando,
-                detalhe: espera.into(),
-                progresso: 0.0,
-                andamento: espera.into(),
-                falha: String::new(),
-                texto: String::new(),
-                original: String::new(),
-                info: String::new(),
-                registro: 0,
-            });
-            if pode {
-                self.fila.adicionar(Pedido { id, arquivo: p, idioma: "auto".into() });
+            let marca = vigia::impressao(&p).ok();
+            // Compartilhar pelo WhatsApp tambem grava o audio na pasta vigiada: usa o que a vigia ja pos na lista.
+            let ja = self.visto(marca).filter(|id| self.itens.iter().any(|i| i.id == *id && i.sozinho));
+            if let Some(i) = self.itens.iter_mut().find(|i| Some(i.id) == ja) {
+                i.sozinho = false;
+                repetido = true;
             }
+            let id = ja.unwrap_or_else(|| self.incluir(p, marca, false));
+            primeiro.get_or_insert(id);
         }
         self.refazer_lista();
         self.janela.global::<App>().set_aba(0);
-        if parado {
-            self.selecionar(primeiro);
+        if let (true, Some(id)) = (parado || repetido, primeiro) {
+            self.selecionar(id);
         }
+    }
+
+    /// Audio novo em uma pasta vigiada. Nao mexe no que o usuario esta vendo.
+    fn chegou_sozinho(&mut self, p: PathBuf, marca: vigia::Impressao) {
+        if !self.config.vigiar || !modelos::grupo_pronto(Grupo::Rapido) || self.visto(Some(marca)).is_some() {
+            return;
+        }
+        if !self.trabalhando() {
+            self.copiados.clear();
+        }
+        let id = self.incluir(p, Some(marca), true);
+        self.refazer_lista();
+        // A maioria fica pronta antes disso e gera um aviso so.
+        Timer::single_shot(Duration::from_millis(1200), move || {
+            com(|s| {
+                if s.itens.iter().any(|i| i.id == id && matches!(i.situacao, Situacao::Esperando | Situacao::Processando)) {
+                    s.notificar(id, "Transcrevendo o áudio…", None);
+                }
+            });
+        });
+    }
+
+    fn visto(&mut self, marca: Option<vigia::Impressao>) -> Option<i64> {
+        self.vistos.retain(|v| v.1.elapsed() < Duration::from_secs(120));
+        self.vistos.iter().find(|v| Some(v.0) == marca).map(|v| v.2)
+    }
+
+    /// `texto`: sem ele, mostra o nome do arquivo.
+    fn notificar(&self, id: i64, titulo: &str, texto: Option<&str>) {
+        let Some(i) = self.itens.iter().find(|i| i.id == id && i.sozinho) else { return };
+        notificacao::mostrar(id, titulo, texto.unwrap_or(&i.nome), |id| {
+            let _ = slint::invoke_from_event_loop(move || abrir_item(id));
+        });
+    }
+
+    fn incluir(&mut self, p: PathBuf, marca: Option<vigia::Impressao>, sozinho: bool) -> i64 {
+        let pode = modelos::grupo_pronto(Grupo::Rapido);
+        let id = self.proximo_id;
+        self.proximo_id += 1;
+        if let Some(m) = marca {
+            self.vistos.push((m, Instant::now(), id));
+        }
+        let espera = if pode { "Na fila" } else { "Esperando o download" };
+        self.itens.push(Item {
+            id,
+            nome: p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned(),
+            arquivo: p.clone(),
+            situacao: Situacao::Esperando,
+            detalhe: espera.into(),
+            progresso: 0.0,
+            andamento: espera.into(),
+            falha: String::new(),
+            texto: String::new(),
+            original: String::new(),
+            info: String::new(),
+            registro: 0,
+            sozinho,
+        });
+        if pode {
+            self.fila.adicionar(Pedido { id, arquivo: p, idioma: "auto".into() });
+        }
+        id
     }
 
     fn trabalhando(&self) -> bool {
@@ -491,7 +561,9 @@ impl Estado {
                     i.detalhe = "Abrindo…".into();
                     i.andamento = "Abrindo…".into();
                 });
-                if self.seguir {
+                // Um audio que chegou sozinho nao toma o lugar do que o usuario esta lendo.
+                let lendo = self.janela.window().is_visible() && self.janela.global::<App>().get_aberto();
+                if self.seguir && !(lendo && self.itens.iter().any(|i| i.id == id && i.sozinho)) {
                     self.selecionar(id);
                 }
             }
@@ -511,11 +583,14 @@ impl Estado {
                 self.refazer_lista();
                 self.mostrar_painel();
             }
-            Evento::Falhou { id, mensagem } => self.mudar(id, |i| {
-                i.situacao = Situacao::Erro;
-                i.detalhe = mensagem.clone();
-                i.falha = mensagem;
-            }),
+            Evento::Falhou { id, mensagem } => {
+                self.notificar(id, "Não deu para transcrever o áudio", Some(&mensagem));
+                self.mudar(id, |i| {
+                    i.situacao = Situacao::Erro;
+                    i.detalhe = mensagem.clone();
+                    i.falha = mensagem;
+                });
+            }
             Evento::Pronto { id, r } => {
                 let Some(nome) = self.itens.iter().find(|i| i.id == id).map(|i| i.nome.clone()) else { return };
                 let mut reg = Registro {
@@ -534,6 +609,7 @@ impl Estado {
                     let t = self.copiados.join("\n\n");
                     self.copiar(&t);
                 }
+                self.notificar(id, &format!("Áudio transcrito · {}", duracao(r.duracao_ms)), Some(if r.texto.is_empty() { &r.nota } else { &r.texto }));
                 self.mudar(id, |i| {
                     i.situacao = Situacao::Pronto;
                     i.progresso = 1.0;
@@ -787,6 +863,7 @@ impl Estado {
         self.config.modo = if app.get_preciso() { Modo::Preciso } else { Modo::Rapido };
         self.config.manter_carregado = app.get_manter();
         self.config.copiar_sozinho = app.get_copiar_sozinho();
+        self.config.vigiar = app.get_vigiar();
         self.config.usar_gpu = app.get_usar_gpu();
         self.config.tema = app.get_tema();
         self.config.atalho = app.get_atalho();

@@ -305,6 +305,19 @@ pub fn iniciar_com_windows(ligar: bool) -> bool {
     }
 }
 
+/// Pasta Downloads do usuario, mesmo que ele a tenha mudado de lugar.
+pub fn pasta_downloads() -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    // SAFETY: o texto devolvido e copiado e depois liberado.
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let r = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const _));
+        r
+    }
+}
+
 /// `24/12/2026 às 17:53`, no fuso do computador.
 pub fn data_local(unix: i64) -> String {
     use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};

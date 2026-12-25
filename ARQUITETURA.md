@@ -90,6 +90,18 @@ O Windows só lista no "Compartilhar" programas com um pacote registrado. O inst
 - A confirmação não se repete nas atualizações, a não ser que o pacote ou a pasta de instalação mudem. A instalação silenciosa não registra o pacote.
 - No Windows 10 a opção não aparece, porque ele não aceita pacote sem assinatura.
 
+## Áudios baixados do WhatsApp
+
+O WhatsApp para Windows só grava um áudio como arquivo quando o usuário mexe nele (baixar, compartilhar, abrir). Os arquivos ficam em `%LOCALAPPDATA%\Packages\5319275A.WhatsAppDesktop_cv1g1gvanyjgm\LocalState\sessions\<id>\transfers\<ano-semana>`. O `vigia.rs` recebe do Windows os nomes dos arquivos criados ali e em Downloads.
+
+- Só arquivos novos entram, e só depois de completos. O programa não lê conversas nem os bancos de dados do WhatsApp.
+- Compartilhar um áudio também o grava nessa pasta. Cada áudio é reconhecido pelo tamanho e pelas pontas do conteúdo, e o que chegou há menos de 2 minutos não é repetido.
+- A janela não abre. A notificação "Transcrevendo" só aparece se demorar mais de 1,2 s, e a do texto pronto a substitui.
+- Essa pasta interna não é documentada: uma atualização do WhatsApp pode mudá-la. Nesse caso, salvar o áudio em Downloads continua funcionando.
+- Áudio baixado com o Transcritor fechado não é recuperado depois.
+
+Medido neste PC (RX 6700 XT), da gravação do arquivo até a notificação na tela: 1 s para um áudio de 6 s. Em um de 6 min, "Transcrevendo" apareceu em 1,9 s e o texto em 4,8 s. Os testes usaram pastas próprias (variável `TRANSCRITOR_VIGIAR`) e a pasta Downloads real; o botão de baixar do WhatsApp não foi testado.
+
 ## GPU e CPU
 
 - **Vulkan** na GPU: o mesmo instalador serve para AMD, NVIDIA e Intel. CUDA só atenderia NVIDIA e aumentaria muito o pacote.

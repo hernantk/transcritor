@@ -1,6 +1,6 @@
 //! Controle por linhas em stdin, so para testes automaticos (`--features teste`).
 //!
-//! foto ARQUIVO | clique X Y | mouse X Y | tecla TEXTO | ctrl LETRA | escreve TEXTO | solta ARQUIVO | atalho | fecha | sai
+//! foto ARQUIVO | clique X Y | mouse X Y | tecla TEXTO | ctrl LETRA | escreve TEXTO | solta ARQUIVO | atalho | fecha | abre ID | painel | sai
 
 use super::*;
 use slint::platform::{Key, PointerEventButton, WindowEvent as E};
@@ -88,6 +88,14 @@ fn executar(l: &str) -> String {
             s.itens.iter().map(|i| format!("{}|{:?}|{}|{}|{}", i.nome, i.situacao, i.info, i.falha, i.texto.replace('\n', "/"))).collect::<Vec<_>>().join("\t")
         })
         .unwrap_or_default(),
+        "abre" => {
+            abrir_item(resto.parse().unwrap_or(0));
+            "ok".into()
+        }
+        "painel" => {
+            let app = j.global::<App>();
+            format!("{}|visivel={}|{}", app.get_titulo(), w.is_visible(), app.get_texto())
+        }
         "sai" => {
             let _ = slint::quit_event_loop();
             "ok".into()

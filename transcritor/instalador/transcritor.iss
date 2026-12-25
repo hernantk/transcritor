@@ -1,6 +1,6 @@
 ; Instalador do Transcritor (Inno Setup 6.7). Chamado por compilar.ps1, que define Versao, Origem e Saida.
 #ifndef Versao
-  #define Versao "1.1.1"
+  #define Versao "1.2.0"
 #endif
 #ifndef Origem
   #define Origem "..\dist\Transcritor"
@@ -81,6 +81,8 @@ Root: HKA; Subkey: "Software\Classes\Transcritor.Audio\shell\open\command"; Valu
 #emit Ext("flac")
 #emit Ext("amr")
 #emit Ext("wma")
+; Identidade das notificacoes: o programa cria a chave no primeiro aviso.
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Transcritor.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 ; Inicio automatico: a mesma entrada que a tela de ajustes liga e desliga.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Transcritor"; ValueData: """{app}\Transcritor.exe"" --bandeja"; Tasks: iniciar; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Transcritor"; Flags: uninsdeletevalue dontcreatekey

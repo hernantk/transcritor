@@ -62,6 +62,7 @@ export global App {
     in property <bool> preciso-instalado;
     in-out property <bool> manter;
     in-out property <bool> copiar-sozinho;
+    in-out property <bool> vigiar;
     in-out property <bool> usar-gpu;
     in-out property <bool> com-windows;
     in-out property <int> tema;
@@ -410,6 +411,11 @@ component Ajustes inherits Rectangle {
                 titulo: "Copiar o texto ao terminar";
                 descricao: "Com vários áudios na fila, os textos são copiados juntos, na ordem.";
                 Switch { checked <=> App.copiar-sozinho; toggled => { App.mudou(); } accessible-label: "Copiar o texto ao terminar"; }
+            }
+            Linha {
+                titulo: "Transcrever áudios baixados do WhatsApp";
+                descricao: "Quando você baixa um áudio no WhatsApp deste computador, o texto é feito sozinho e uma notificação avisa. Vigia a pasta do WhatsApp e a de Downloads.";
+                Switch { checked <=> App.vigiar; toggled => { App.mudou(); } accessible-label: "Transcrever áudios baixados do WhatsApp"; }
             }
             Linha {
                 titulo: "Atalho para abrir";
