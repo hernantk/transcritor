@@ -60,3 +60,7 @@ As escolhas técnicas e as medições estão em [ARQUITETURA.md](ARQUITETURA.md)
 ## Autor e apoio
 
 - https://buymeacoffee.com/hernantk
+
+## Licença
+
+Licenciado sob Apache 2.0. Consulte [LICENSE](LICENSE). Os componentes e modelos de terceiros têm licenças próprias, listadas em [transcritor/licencas](transcritor/licencas/LEIA-ME.txt).
