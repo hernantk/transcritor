@@ -1,0 +1,32 @@
+[package]
+name = "compartilhar"
+version = "1.1.0"
+edition = "2021"
+description = "Recebe audios do Compartilhar do Windows e os entrega ao Transcritor"
+build = "build.rs"
+
+[[bin]]
+name = "Compartilhar"
+path = "src/main.rs"
+
+[dependencies]
+windows-future = "0.3"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "ApplicationModel", "ApplicationModel_Activation", "ApplicationModel_DataTransfer",
+    "ApplicationModel_DataTransfer_ShareTarget", "Foundation", "Foundation_Collections", "Management_Deployment",
+    "Storage", "Storage_Search", "Storage_Streams", "System", "Win32_Foundation", "Win32_Security", "Win32_System_Threading",
+    "Win32_System_WinRT", "Win32_System_WindowsProgramming",
+]
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

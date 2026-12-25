@@ -1,0 +1,521 @@
+import { Palette, Button, ListView, LineEdit, Switch, ComboBox, ScrollView, AboutSlint, CheckBox } from "std-widgets.slint";
+import { Visual, Simbolo, Icone, BotaoIcone, Aba, Barra } from "base.slint";
+export { Visual }
+
+export enum Situacao { esperando, processando, pronto, erro }
+
+export struct ItemFila {
+    id: int,
+    nome: string,
+    detalhe: string,
+    situacao: Situacao,
+    progresso: float,
+}
+
+export struct ItemHistorico {
+    id: int,
+    nome: string,
+    detalhe: string,
+    trecho: string,
+}
+
+export global App {
+    // Listas
+    in property <[ItemFila]> fila;
+    in property <[ItemHistorico]> historico;
+    in-out property <string> busca;
+    in-out property <int> aba: 0;       // 0 = audios, 1 = historico, 2 = ajustes
+    in-out property <int> fila-sel: -1;
+    in-out property <int> hist-sel: -1;
+    in property <int> na-fila;
+    in property <bool> tem-prontos;
+
+    // Audio aberto no painel da direita
+    in property <bool> aberto;
+    in property <string> titulo;
+    in property <string> info;
+    in property <string> texto;
+    in property <string> original;
+    in property <string> andamento;
+    in property <string> falha;
+    in property <float> progresso;
+    in property <bool> ocupado;
+    in property <bool> pode-refazer;
+    in-out property <bool> ver-original;
+    in property <[string]> idiomas;
+    in-out property <int> idioma-escolhido: 0;
+
+    // Primeira execucao e downloads
+    in property <bool> precisa-baixar;
+    in property <bool> falta-traducao;
+    in property <bool> baixando;
+    in property <float> baixado;
+    in property <string> baixar-texto;
+    in property <string> baixar-erro;
+    in property <string> tamanho-voz;
+    in property <string> tamanho-traducao;
+    in property <string> tamanho-preciso;
+    in-out property <bool> com-traducao: true;
+
+    // Ajustes
+    in-out property <bool> preciso;
+    in property <bool> preciso-instalado;
+    in-out property <bool> manter;
+    in-out property <bool> copiar-sozinho;
+    in-out property <bool> usar-gpu;
+    in-out property <bool> com-windows;
+    in-out property <int> tema;
+    in-out property <int> atalho;
+    in property <[string]> atalhos;
+    in property <string> atalho-erro;
+    in property <string> motor;
+    in property <string> versao;
+
+    in property <string> aviso;
+    in property <bool> arrastando;
+    in-out property <bool> confirmar-limpar;
+
+    callback escolher();
+    callback colar();
+    callback copiar();
+    callback copiar-tudo();
+    callback remover(int);
+    callback limpar-prontos();
+    callback abrir-fila(int);
+    callback abrir-historico(int);
+    callback buscar(string);
+    callback apagar-historico(int);
+    callback apagar-aberto();
+    callback apagar-tudo();
+    callback refazer();
+    callback baixar();
+    callback baixar-preciso();
+    callback parar-download();
+    callback mudou();
+    callback mudou-inicio(bool);
+    callback trocou-aba();
+}
+
+component Lateral inherits Rectangle {
+    width: 304px;
+    background: Visual.fundo-lateral;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 4px;
+            Aba { simbolo: Simbolo.microfone; texto: "Áudios"; numero: App.na-fila; ativa: App.aba == 0; clicado => { App.aba = 0; } }
+            Aba { simbolo: Simbolo.historico; texto: "Histórico"; ativa: App.aba == 1; clicado => { App.aba = 1; App.buscar(App.busca); } }
+            BotaoIcone { simbolo: Simbolo.ajustes; dica: "Ajustes"; height: 36px; cor: App.aba == 2 ? Palette.accent-background : Palette.foreground; clicado => { App.aba = 2; } }
+        }
+        if App.aba != 1: VerticalLayout {
+            spacing: 8px;
+            Button { text: "Escolher áudios…"; primary: true; clicked => { App.escolher(); } }
+            if App.fila.length == 0: VerticalLayout {
+                alignment: center;
+                vertical-stretch: 1;
+                Text {
+                    text: "Os áudios aparecem aqui, na ordem em que você enviar.";
+                    color: Visual.fraco;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+            if App.fila.length > 0: ListView {
+                vertical-stretch: 1;
+                for item in App.fila: Rectangle {
+                    height: 60px;
+                    Rectangle {
+                        height: parent.height - 4px;
+                        y: 0;
+                        border-radius: 6px;
+                        background: App.fila-sel == item.id && App.aba == 0 ? Visual.selecionado : t1.has-hover ? Visual.realce : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.nome + ", " + item.detalhe;
+                        accessible-action-default => { App.abrir-fila(item.id); }
+                        t1 := TouchArea { clicked => { App.aba = 0; App.abrir-fila(item.id); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            Icone {
+                                width: 18px;
+                                text: item.situacao == Situacao.pronto ? Simbolo.certo : item.situacao == Situacao.erro ? Simbolo.alerta
+                                    : item.situacao == Situacao.processando ? Simbolo.microfone : Simbolo.relogio;
+                                color: item.situacao == Situacao.pronto ? Visual.certo : item.situacao == Situacao.erro ? Visual.erro
+                                    : item.situacao == Situacao.processando ? Palette.accent-background : Visual.fraco;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 3px;
+                                horizontal-stretch: 1;
+                                Text { text: item.nome; overflow: elide; color: Palette.foreground; horizontal-stretch: 1; }
+                                Text { text: item.detalhe; overflow: elide; color: Visual.fraco; font-size: 12px; horizontal-stretch: 1; }
+                                if item.situacao == Situacao.processando: Barra { valor: item.progresso; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                BotaoIcone {
+                                    simbolo: Simbolo.fechar;
+                                    dica: item.situacao == Situacao.processando ? "Cancelar" : "Tirar da lista";
+                                    clicado => { App.remover(item.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if App.tem-prontos: HorizontalLayout {
+                spacing: 6px;
+                Button { text: "Copiar todos"; horizontal-stretch: 1; clicked => { App.copiar-tudo(); } }
+                Button { text: "Limpar lista"; horizontal-stretch: 1; clicked => { App.limpar-prontos(); } }
+            }
+        }
+        if App.aba == 1: VerticalLayout {
+            spacing: 8px;
+            LineEdit { placeholder-text: "Buscar no histórico"; text <=> App.busca; edited(t) => { App.buscar(t); } }
+            if App.historico.length == 0: VerticalLayout {
+                alignment: center;
+                vertical-stretch: 1;
+                Text { text: App.busca == "" ? "Nada por aqui ainda." : "Nenhum resultado."; color: Visual.fraco; horizontal-alignment: center; }
+            }
+            if App.historico.length > 0: ListView {
+                vertical-stretch: 1;
+                for item in App.historico: Rectangle {
+                    height: 74px;
+                    Rectangle {
+                        height: parent.height - 4px;
+                        y: 0;
+                        border-radius: 6px;
+                        background: App.hist-sel == item.id ? Visual.selecionado : t2.has-hover ? Visual.realce : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.nome + ", " + item.trecho;
+                        accessible-action-default => { App.abrir-historico(item.id); }
+                        t2 := TouchArea { clicked => { App.abrir-historico(item.id); } }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                Text { text: item.trecho; overflow: elide; color: Palette.foreground; horizontal-stretch: 1; }
+                                Text { text: item.nome; overflow: elide; color: Visual.fraco; font-size: 12px; horizontal-stretch: 1; }
+                                Text { text: item.detalhe; overflow: elide; color: Visual.fraco; font-size: 12px; horizontal-stretch: 1; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                BotaoIcone { simbolo: Simbolo.apagar; dica: "Apagar"; clicado => { App.apagar-historico(item.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+            if App.historico.length > 0 && App.busca == "": Button {
+                text: App.confirmar-limpar ? "Apagar tudo? Não dá para desfazer" : "Apagar todo o histórico";
+                clicked => {
+                    if (App.confirmar-limpar) { App.confirmar-limpar = false; App.apagar-tudo(); } else { App.confirmar-limpar = true; }
+                }
+            }
+        }
+    }
+}
+
+component Vazio inherits Rectangle {
+    VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding: 40px;
+        Icone { text: Simbolo.microfone; font-size: 44px; color: Palette.accent-background; }
+        Text { text: "Solte os áudios aqui"; font-size: 22px; font-weight: 600; horizontal-alignment: center; color: Palette.foreground; }
+        Text {
+            text: "ou copie um áudio e pressione Ctrl + V.\nServe para áudios do WhatsApp, MP3, M4A, AAC e WAV.";
+            horizontal-alignment: center;
+            color: Visual.fraco;
+            wrap: word-wrap;
+        }
+        Text { text: "Nada sai deste computador."; horizontal-alignment: center; color: Visual.fraco; font-size: 12px; }
+    }
+}
+
+component Painel inherits Rectangle {
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text { text: App.titulo; font-size: 17px; font-weight: 600; overflow: elide; color: Palette.foreground; horizontal-stretch: 1; }
+                Text { text: App.info; color: Visual.fraco; overflow: elide; font-size: 12px; horizontal-stretch: 1; }
+            }
+            if !App.ocupado: VerticalLayout {
+                alignment: center;
+                BotaoIcone { simbolo: Simbolo.apagar; dica: App.aba == 1 ? "Apagar do histórico" : "Apagar este texto"; clicado => { App.apagar-aberto(); } }
+            }
+        }
+        if App.ocupado: VerticalLayout {
+            height: 28px;
+            alignment: space-between;
+            Text { text: App.andamento; color: Palette.accent-background; font-size: 13px; }
+            Barra { valor: App.progresso; }
+        }
+        if App.falha != "": HorizontalLayout {
+            spacing: 10px;
+            Icone { text: Simbolo.alerta; color: Visual.erro; font-size: 20px; width: 24px; vertical-alignment: top; }
+            Text { text: App.falha; color: Palette.foreground; wrap: word-wrap; horizontal-stretch: 1; }
+        }
+        area := ScrollView {
+            vertical-stretch: 1;
+            content-height: conteudo.preferred-height + 8px;
+            content-width: self.visible-width;
+            conteudo := TextInput {
+                x: 0;
+                y: 0;
+                width: area.visible-width - 14px;
+                height: max(self.preferred-height, area.visible-height);
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: 16px;
+                color: Palette.foreground;
+                selection-background-color: Palette.selection-background;
+                selection-foreground-color: Palette.selection-foreground;
+                text: App.ver-original && App.original != "" ? App.original : App.texto;
+                accessible-role: text-input;
+                accessible-label: "Texto do áudio";
+                accessible-read-only: true;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Copiar texto"; primary: true; enabled: App.texto != ""; clicked => { App.copiar(); } }
+            if App.original != "": Button {
+                text: App.ver-original ? "Ver em português" : "Ver original";
+                clicked => { App.ver-original = !App.ver-original; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if App.pode-refazer: ComboBox {
+                width: 160px;
+                model: App.idiomas;
+                current-index <=> App.idioma-escolhido;
+                accessible-label: "Idioma do áudio";
+            }
+            if App.pode-refazer: Button { text: "Refazer"; clicked => { App.refazer(); } }
+        }
+    }
+}
+
+component Baixar inherits Rectangle {
+    background: Palette.background;
+    VerticalLayout {
+        alignment: center;
+        padding: 40px;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: 460px;
+                spacing: 14px;
+                Icone { text: Simbolo.baixar; font-size: 40px; color: Palette.accent-background; }
+                Text { text: "Falta só um passo"; font-size: 22px; font-weight: 600; horizontal-alignment: center; color: Palette.foreground; }
+                Text {
+                    text: "Para funcionar sem internet, o programa precisa baixar os arquivos de reconhecimento de voz. É uma vez só; depois disso seus áudios nunca saem do computador.";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: Visual.fraco;
+                }
+                Text { text: "Reconhecimento de voz: " + App.tamanho-voz; color: Palette.foreground; }
+                CheckBox { text: "Traduzir áudios em outros idiomas: " + App.tamanho-traducao; checked <=> App.com-traducao; enabled: !App.baixando; }
+                if App.baixar-erro != "": Text { text: App.baixar-erro; color: Visual.erro; wrap: word-wrap; }
+                if App.baixando: Barra { valor: App.baixado; }
+                if App.baixando: Text { text: App.baixar-texto; color: Visual.fraco; horizontal-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    if !App.baixando: Button { text: App.baixar-erro == "" ? "Baixar agora" : "Tentar de novo"; primary: true; clicked => { App.baixar(); } }
+                    if App.baixando: Button { text: "Pausar"; clicked => { App.parar-download(); } }
+                }
+            }
+        }
+    }
+}
+
+component Linha inherits HorizontalLayout {
+    in property <string> titulo;
+    in property <string> descricao;
+    spacing: 16px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text { text: titulo; color: Palette.foreground; wrap: word-wrap; }
+        if descricao != "": Text { text: descricao; color: Visual.fraco; font-size: 12px; wrap: word-wrap; }
+    }
+    VerticalLayout { alignment: center; @children }
+}
+
+component Titulo inherits Text {
+    font-weight: 600;
+    font-size: 15px;
+    color: Palette.foreground;
+}
+
+component Ajustes inherits Rectangle {
+    rol := ScrollView {
+        content-width: self.visible-width;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: rol.visible-width;
+            padding: 24px;
+            spacing: 2px;
+            alignment: start;
+            Titulo { text: "Reconhecimento"; }
+            Linha {
+                titulo: "Modo";
+                descricao: App.preciso ? "Preciso: erra um pouco menos em áudios difíceis e usa mais memória."
+                    : "Rápido: indicado para o dia a dia.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Rápido", "Preciso"];
+                    current-index: App.preciso ? 1 : 0;
+                    selected => { App.preciso = self.current-index == 1; App.mudou(); }
+                    accessible-label: "Modo";
+                }
+            }
+            if App.preciso && !App.preciso-instalado: Linha {
+                titulo: App.baixando ? App.baixar-texto : "O modo Preciso precisa baixar " + App.tamanho-preciso + ".";
+                descricao: App.baixar-erro != "" ? App.baixar-erro : "Até lá, o modo Rápido continua sendo usado.";
+                Button { text: App.baixando ? "Pausar" : "Baixar"; clicked => { if (App.baixando) { App.parar-download(); } else { App.baixar-preciso(); } } }
+            }
+            if App.falta-traducao: Linha {
+                titulo: App.baixando && !(App.preciso && !App.preciso-instalado) ? App.baixar-texto : "A tradução não está instalada (" + App.tamanho-traducao + ").";
+                descricao: "Sem ela, áudios em outros idiomas aparecem no idioma original.";
+                Button { text: App.baixando ? "Pausar" : "Baixar"; clicked => { if (App.baixando) { App.parar-download(); } else { App.com-traducao = true; App.baixar(); } } }
+            }
+            Linha {
+                titulo: "Manter pronto para o próximo áudio";
+                descricao: "Responde na hora. Desligue para liberar memória quando não estiver em uso.";
+                Switch { checked <=> App.manter; toggled => { App.mudou(); } accessible-label: "Manter pronto para o próximo áudio"; }
+            }
+            Linha {
+                titulo: "Usar a placa de vídeo";
+                descricao: App.motor;
+                Switch { checked <=> App.usar-gpu; toggled => { App.mudou(); } accessible-label: "Usar a placa de vídeo"; }
+            }
+            Rectangle { height: 14px; }
+            Titulo { text: "Uso"; }
+            Linha {
+                titulo: "Copiar o texto ao terminar";
+                descricao: "Com vários áudios na fila, os textos são copiados juntos, na ordem.";
+                Switch { checked <=> App.copiar-sozinho; toggled => { App.mudou(); } accessible-label: "Copiar o texto ao terminar"; }
+            }
+            Linha {
+                titulo: "Atalho para abrir";
+                descricao: App.atalho-erro != "" ? App.atalho-erro : "Funciona em qualquer programa, com o Transcritor aberto na bandeja.";
+                ComboBox { width: 180px; model: App.atalhos; current-index <=> App.atalho; selected => { App.mudou(); } accessible-label: "Atalho para abrir"; }
+            }
+            Linha {
+                titulo: "Iniciar com o Windows";
+                descricao: "Começa escondido, ao lado do relógio.";
+                Switch { checked <=> App.com-windows; toggled => { App.mudou-inicio(self.checked); } accessible-label: "Iniciar com o Windows"; }
+            }
+            Linha {
+                titulo: "Aparência";
+                ComboBox { width: 180px; model: ["Igual ao Windows", "Clara", "Escura"]; current-index <=> App.tema; selected => { App.mudou(); } accessible-label: "Aparência"; }
+            }
+            Rectangle { height: 14px; }
+            Titulo { text: "Sobre"; }
+            Text {
+                text: "Transcritor " + App.versao + "\nTudo é feito neste computador. A internet só é usada para baixar os arquivos de reconhecimento, quando você pede.\n\nVoz: Cohere Transcribe 2.0 nano e Whisper small. Tradução: Hy-MT3 1.8B. Motores: transcribe.cpp e llama.cpp. As licenças estão na pasta do programa.";
+                color: Visual.fraco;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout { alignment: start; padding-top: 10px; AboutSlint { width: 180px; height: 60px; } }
+        }
+    }
+}
+
+export component Janela inherits Window {
+    title: "Transcritor";
+    icon: @image-url("../recursos/icone.png");
+    preferred-width: 980px;
+    preferred-height: 660px;
+    min-width: 700px;
+    min-height: 460px;
+    background: Palette.background;
+    default-font-family: "Segoe UI";
+    default-font-size: 14px;
+
+    public function aplicar-tema(t: int) {
+        Palette.color-scheme = t == 1 ? ColorScheme.light : t == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+
+    property <int> aba-atual: App.aba;
+    changed aba-atual => { App.confirmar-limpar = false; App.trocou-aba(); }
+
+    forward-focus: teclas;
+    teclas := FocusScope {
+        capture-key-pressed(e) => {
+            // Ctrl+V com arquivo vale em qualquer lugar, menos ao digitar na busca.
+            if (e.modifiers.control && (e.text == "v" || e.text == "V") && App.aba != 1) { App.colar(); return accept; }
+            if (e.modifiers.control && (e.text == "o" || e.text == "O")) { App.escolher(); return accept; }
+            reject
+        }
+        HorizontalLayout {
+            Lateral {}
+            Rectangle { width: 1px; background: Visual.linha; }
+            Rectangle {
+                horizontal-stretch: 1;
+                if App.aba == 2: Ajustes {}
+                if App.aba != 2 && App.precisa-baixar: Baixar {}
+                if App.aba != 2 && !App.precisa-baixar && !App.aberto: Vazio {}
+                if App.aba != 2 && !App.precisa-baixar && App.aberto: Painel {}
+            }
+        }
+    }
+
+    if App.arrastando: Rectangle {
+        background: Palette.background.with-alpha(0.92);
+        Rectangle {
+            x: 16px; y: 16px;
+            width: parent.width - 32px;
+            height: parent.height - 32px;
+            border-width: 2px;
+            border-color: Palette.accent-background;
+            border-radius: 10px;
+            Text { text: "Solte para transcrever"; font-size: 24px; font-weight: 600; color: Palette.foreground; }
+        }
+    }
+
+    // Aviso passageiro no rodape
+    if App.aviso != "": Rectangle {
+        width: min(aviso.preferred-width + 32px, root.width - 40px);
+        height: 38px;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 18px;
+        border-radius: 8px;
+        background: Palette.foreground;
+        accessible-role: text;
+        accessible-label: App.aviso;
+        aviso := Text { text: App.aviso; color: Palette.background; overflow: elide; width: parent.width - 24px; horizontal-alignment: center; }
+    }
+}
+
+export component Bandeja inherits SystemTrayIcon {
+    in property <string> estado: "Transcritor";
+    callback abrir();
+    callback colar();
+    callback sair();
+    icon: @image-url("../recursos/icone.png");
+    tooltip: estado;
+    clicked => { abrir(); }
+    Menu {
+        MenuItem { title: "Abrir"; activated => { root.abrir(); } }
+        MenuItem { title: "Transcrever áudio copiado"; activated => { root.colar(); } }
+        MenuSeparator {}
+        MenuItem { title: "Sair"; activated => { root.sair(); } }
+    }
+}

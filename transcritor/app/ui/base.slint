@@ -1,0 +1,119 @@
+// Pecas visuais comuns. As cores vem da paleta do estilo "fluent", que ja segue o tema claro/escuro
+// e a cor de destaque do Windows.
+import { Palette } from "std-widgets.slint";
+
+export global Visual {
+    // Informado pelo programa: o tema escolhido ou, em "Igual ao Windows", o do sistema.
+    in property <bool> escuro;
+    out property <brush> fraco: Palette.foreground.with-alpha(0.62);
+    out property <brush> fundo-lateral: Palette.alternate-background;
+    out property <brush> realce: Palette.foreground.with-alpha(0.07);
+    out property <brush> selecionado: Palette.accent-background.with-alpha(0.16);
+    out property <brush> linha: Palette.foreground.with-alpha(0.12);
+    out property <brush> erro: escuro ? #ff99a4 : #c42b1c;
+    out property <brush> certo: escuro ? #6ccb5f : #0f7b0f;
+}
+
+// Simbolos da fonte "Segoe MDL2 Assets", presente no Windows 10 e 11.
+export global Simbolo {
+    out property <string> microfone: "\u{E720}";
+    out property <string> historico: "\u{E81C}";
+    out property <string> ajustes: "\u{E713}";
+    out property <string> copiar: "\u{E8C8}";
+    out property <string> certo: "\u{E73E}";
+    out property <string> fechar: "\u{E711}";
+    out property <string> apagar: "\u{E74D}";
+    out property <string> refazer: "\u{E72C}";
+    out property <string> mais: "\u{E710}";
+    out property <string> relogio: "\u{E823}";
+    out property <string> alerta: "\u{E783}";
+    out property <string> baixar: "\u{E896}";
+    out property <string> busca: "\u{E721}";
+    out property <string> documento: "\u{E8A5}";
+}
+
+export component Icone inherits Text {
+    font-family: "Segoe MDL2 Assets";
+    font-size: 16px;
+    color: Palette.foreground;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+// Botao pequeno so com simbolo; `dica` e lida pelo leitor de tela e aparece ao passar o mouse.
+export component BotaoIcone inherits Rectangle {
+    in property <string> simbolo;
+    in property <string> dica;
+    in property <brush> cor: Palette.foreground;
+    callback clicado;
+    width: 32px;
+    height: 32px;
+    border-radius: 5px;
+    background: toque.pressed ? Visual.realce.darker(0.2) : toque.has-hover || foco.has-focus ? Visual.realce : transparent;
+    accessible-role: button;
+    accessible-label: dica;
+    accessible-action-default => { clicado(); }
+    border-width: foco.has-focus ? 2px : 0px;
+    border-color: Palette.accent-background;
+    foco := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) { root.clicado(); return accept; }
+            reject
+        }
+    }
+    Icone { text: simbolo; color: root.cor; font-size: 15px; }
+    toque := TouchArea { mouse-cursor: pointer; clicked => { root.clicado(); } }
+    if toque.has-hover && dica != "": Rectangle {
+        // Balao a esquerda do botao: abaixo, ficaria coberto pelo proximo item da lista.
+        x: -self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        width: t.preferred-width + 16px;
+        height: 26px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Visual.linha;
+        background: Visual.escuro ? #2c2c2c : #ffffff;
+        t := Text { text: root.dica; font-size: 12px; color: Palette.foreground; }
+    }
+}
+
+export component Aba inherits Rectangle {
+    in property <string> simbolo;
+    in property <string> texto;
+    in property <bool> ativa;
+    in property <int> numero;
+    callback clicado;
+    height: 36px;
+    horizontal-stretch: 1;
+    border-radius: 5px;
+    background: ativa ? Visual.realce : toque.has-hover ? Visual.realce.with-alpha(0.04) : transparent;
+    accessible-role: tab;
+    accessible-label: texto;
+    accessible-item-selectable: true;
+    accessible-item-selected: ativa;
+    accessible-action-default => { clicado(); }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        Icone { text: simbolo; font-size: 14px; color: ativa ? Palette.accent-background : Palette.foreground; }
+        Text { text: texto + (numero > 0 ? " (" + numero + ")" : ""); vertical-alignment: center; font-weight: ativa ? 600 : 400; color: Palette.foreground; }
+    }
+    toque := TouchArea { clicked => { root.clicado(); } }
+}
+
+export component Barra inherits Rectangle {
+    in property <float> valor;
+    height: 3px;
+    border-radius: 1.5px;
+    background: Visual.linha;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.valor, 0, 1);
+        background: Palette.accent-background;
+        border-radius: 1.5px;
+        animate width { duration: 200ms; }
+    }
+}

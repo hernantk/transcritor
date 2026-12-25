@@ -1,0 +1,18 @@
+Licenças dos componentes usados pelo Transcritor
+
+Programa
+  slint.md                       Slint, licença gratuita (royalty-free), exige o crédito em Ajustes > Sobre
+  bibliotecas-rust.txt           demais bibliotecas Rust
+  opus.txt                       libopus
+  transcribe.cpp.txt             motor de voz (e transcribe.cpp-terceiros.md)
+  llama.cpp.txt                  motor de tradução (e llama.cpp-jsonhpp.txt)
+  Microsoft Visual C++ Runtime   redistribuído conforme a licença do Visual Studio
+
+Modelos
+  Cohere Transcribe 2.0 nano     Apache 2.0   huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+  Whisper small                  MIT          huggingface.co/openai/whisper-small
+  Hy-MT3 1.8B                    Apache 2.0   huggingface.co/tencent/Hy-MT3-1.8B
+  Silero VAD 6.2                 MIT          github.com/snakers4/silero-vad
+  ECAPA VoxLingua107             Apache 2.0   huggingface.co/speechbrain/lang-id-voxlingua107-ecapa
+
+Texto da licença Apache 2.0: https://www.apache.org/licenses/LICENSE-2.0

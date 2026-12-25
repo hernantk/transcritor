@@ -1,0 +1,57 @@
+[package]
+name = "transcritor"
+version = "1.1.1"
+edition = "2021"
+rust-version = "1.95"
+description = "Transforma audios em texto em portugues, sem internet"
+build = "build.rs"
+
+[[bin]]
+name = "Transcritor"
+path = "src/main.rs"
+
+[features]
+# Controle por stdin para os testes automaticos da interface; nunca entra na versao final.
+teste = []
+
+[dependencies]
+slint = { version = "~1.19", default-features = false, features = [
+    "std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "system-tray", "unstable-winit-030",
+] }
+symphonia = { version = "0.6", default-features = false, features = [
+    "aac", "alac", "mp3", "pcm", "vorbis", "flac", "ogg", "isomp4", "wav", "mkv", "id3v2", "opt-simd",
+] }
+opus = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+native-tls = "0.2"
+whatlang = "0.18"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole",
+    "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Registry",
+    "Win32_System_Com", "Win32_System_Time", "Win32_System_SystemInformation", "Win32_Security",
+    "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation", "Win32_Storage_FileSystem",
+]
+
+[build-dependencies]
+slint-build = "~1.19"
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.rapido]
+inherits = "release"
+lto = false
+codegen-units = 16
