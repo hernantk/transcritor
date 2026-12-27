@@ -49,6 +49,8 @@ pub struct Config {
     pub tema: i32,
     /// Indice em `sistema::ATALHOS`.
     pub atalho: i32,
+    /// Indice em `sistema::TECLAS_DITADO`; 0 = desligado.
+    pub ditado: i32,
     pub avisou_bandeja: bool,
     pub largura: f32,
     pub altura: f32,
@@ -64,6 +66,7 @@ impl Default for Config {
             usar_gpu: true,
             tema: 0,
             atalho: 0,
+            ditado: 0,
             avisou_bandeja: false,
             largura: 980.0,
             altura: 660.0,

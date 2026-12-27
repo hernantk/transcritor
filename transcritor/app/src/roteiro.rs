@@ -1,6 +1,6 @@
 //! Controle por linhas em stdin, so para testes automaticos (`--features teste`).
 //!
-//! foto ARQUIVO | clique X Y | mouse X Y | tecla TEXTO | ctrl LETRA | escreve TEXTO | solta ARQUIVO | atalho | fecha | abre ID | painel | sai
+//! foto ARQUIVO | clique X Y | mouse X Y | tecla TEXTO | ctrl LETRA | escreve TEXTO | solta ARQUIVO | atalho | fecha | abre ID | painel | dita JANELA ARQUIVO | balao TEXTO | sai
 
 use super::*;
 use slint::platform::{Key, PointerEventButton, WindowEvent as E};
@@ -95,6 +95,21 @@ fn executar(l: &str) -> String {
         "painel" => {
             let app = j.global::<App>();
             format!("{}|visivel={}|{}", app.get_titulo(), w.is_visible(), app.get_texto())
+        }
+        // Como se o arquivo tivesse sido falado com a janela (numero do HWND) em uso.
+        "dita" => {
+            let (alvo, arquivo) = resto.split_once(' ').unwrap_or_default();
+            let Ok(pcm) = audio::decodificar(std::path::Path::new(arquivo)) else { return "erro".into() };
+            com(|s| s.ditar(pcm, alvo.parse().unwrap_or(0)));
+            "ok".into()
+        }
+        "balao" => {
+            match resto {
+                "" => balao::esconder(),
+                "ouvindo" => balao::ouvindo(),
+                t => balao::passageiro(t),
+            }
+            "ok".into()
         }
         "sai" => {
             let _ = slint::quit_event_loop();

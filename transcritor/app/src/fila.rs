@@ -13,9 +13,15 @@ use std::time::{Duration, Instant};
 
 pub struct Pedido {
     pub id: i64,
-    pub arquivo: PathBuf,
+    pub fonte: Fonte,
     /// "auto" ou o codigo escolhido em "Refazer".
     pub idioma: String,
+}
+
+pub enum Fonte {
+    Arquivo(PathBuf),
+    /// Som do microfone em 16 kHz mono. Passa na frente dos arquivos.
+    Ditado(Vec<f32>),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -40,11 +46,27 @@ pub enum Evento {
     Motor(String),
 }
 
+impl Evento {
+    pub fn id(&self) -> Option<i64> {
+        match self {
+            Evento::Comecou { id }
+            | Evento::Andamento { id, .. }
+            | Evento::Texto { id, .. }
+            | Evento::Pronto { id, .. }
+            | Evento::Falhou { id, .. }
+            | Evento::Cancelado { id } => Some(*id),
+            Evento::Motor(_) => None,
+        }
+    }
+}
+
 struct Interno {
     pedidos: VecDeque<Pedido>,
     config: Config,
     encerrar: bool,
     preparar: bool,
+    /// Abrir o motor de voz mesmo com "Manter pronto" desligado.
+    aquecer: bool,
 }
 
 pub struct Fila {
@@ -63,6 +85,7 @@ enum Fim {
     Motor(FalhaMotor),
 }
 
+pub const SEM_FALA: &str = "Não encontramos fala neste áudio.";
 const ERRO_MODELO: &str = "Os arquivos de reconhecimento estão com defeito. Apague a pasta de modelos e baixe de novo.";
 const ERRO_GERAL: &str = "Não foi possível transcrever este áudio. Tente de novo; se continuar, reinicie o programa.";
 
@@ -79,7 +102,7 @@ fn mensagem(e: ErroAudio) -> &'static str {
 impl Fila {
     pub fn nova(config: Config, avisar: Box<dyn Fn(Evento) + Send + Sync>) -> Arc<Fila> {
         let f = Arc::new(Fila {
-            dentro: Mutex::new(Interno { pedidos: VecDeque::new(), config, encerrar: false, preparar: false }),
+            dentro: Mutex::new(Interno { pedidos: VecDeque::new(), config, encerrar: false, preparar: false, aquecer: false }),
             sinal: Condvar::new(),
             cancelar: AtomicI64::new(-1),
             avisar,
@@ -90,7 +113,15 @@ impl Fila {
     }
 
     pub fn adicionar(&self, p: Pedido) {
-        self.dentro.lock().unwrap().pedidos.push_back(p);
+        por_na_fila(&mut self.dentro.lock().unwrap().pedidos, p);
+        self.sinal.notify_all();
+    }
+
+    /// Abre o motor de voz enquanto o usuario ainda esta ditando.
+    pub fn aquecer(&self) {
+        let mut d = self.dentro.lock().unwrap();
+        d.preparar = true;
+        d.aquecer = true;
         self.sinal.notify_all();
     }
 
@@ -122,6 +153,15 @@ impl Fila {
     fn encerrando(&self) -> bool {
         self.dentro.lock().unwrap().encerrar
     }
+}
+
+/// Um ditado entra antes dos arquivos e depois dos ditados que ja esperam.
+fn por_na_fila(pedidos: &mut VecDeque<Pedido>, p: Pedido) {
+    let n = match p.fonte {
+        Fonte::Arquivo(_) => pedidos.len(),
+        Fonte::Ditado(_) => pedidos.iter().take_while(|p| matches!(p.fonte, Fonte::Ditado(_))).count(),
+    };
+    pedidos.insert(n, p);
 }
 
 struct Operario {
@@ -185,12 +225,13 @@ impl Operario {
 
     fn preparar(&mut self) {
         let c = self.fila.config();
+        let aquecer = std::mem::take(&mut self.fila.dentro.lock().unwrap().aquecer);
         self.gpu_falhou &= c.usar_gpu;
         self.gpu_falhou_traducao &= c.usar_gpu;
         if self.voz.as_ref().is_some_and(|v| (v.1, v.2) != self.desejado(&c)) {
             self.voz = None;
         }
-        if c.manter_carregado && self.modo_disponivel(&c).is_some() {
+        if (c.manter_carregado || aquecer) && self.modo_disponivel(&c).is_some() {
             let _ = self.garantir_voz(-2);
         } else {
             self.descarregar_ociosos();
@@ -260,10 +301,14 @@ impl Operario {
         self.fila.cancelar.load(Ordering::SeqCst) == id || self.fila.encerrando()
     }
 
-    fn atender(&mut self, p: Pedido) {
+    fn atender(&mut self, mut p: Pedido) {
         let t0 = Instant::now();
         (self.fila.avisar)(Evento::Comecou { id: p.id });
-        let pcm = match audio::decodificar(&p.arquivo) {
+        let som = match &mut p.fonte {
+            Fonte::Arquivo(a) => audio::decodificar(a),
+            Fonte::Ditado(v) => Ok(audio::normalizar(std::mem::take(v))),
+        };
+        let pcm = match som {
             Ok(a) => a,
             Err(e) => return (self.fila.avisar)(Evento::Falhou { id: p.id, mensagem: mensagem(e).into() }),
         };
@@ -368,7 +413,7 @@ impl Operario {
                 }
                 "FIM" => break,
                 "CANCELADO" => return Fim::Cancelado,
-                "VAZIO" => return Fim::Erro("Não encontramos fala neste áudio."),
+                "VAZIO" => return Fim::Erro(SEM_FALA),
                 "ERRO" if c.get(2).is_some_and(|x| x == "idioma_sem_modelo") => {
                     return Fim::Erro("Para este idioma, instale a tradução em Ajustes.")
                 }
@@ -377,7 +422,7 @@ impl Operario {
             }
         }
         if !texto.chars().any(char::is_alphanumeric) {
-            return Fim::Erro("Não encontramos fala neste áudio.");
+            return Fim::Erro(SEM_FALA);
         }
         let idioma = if p.idioma == "auto" { crate::idioma::decidir(&som, prob, &texto) } else { p.idioma.clone() };
         if idioma == "pt" {
@@ -507,4 +552,20 @@ fn limpar(t: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn ditado_passa_na_frente_dos_arquivos() {
+        let mut f = VecDeque::new();
+        let arquivo = |id| Pedido { id, fonte: Fonte::Arquivo("a.ogg".into()), idioma: "auto".into() };
+        let ditado = |id| Pedido { id, fonte: Fonte::Ditado(Vec::new()), idioma: "pt".into() };
+        for p in [arquivo(1), arquivo(2), ditado(3), ditado(4), arquivo(5)] {
+            por_na_fila(&mut f, p);
+        }
+        assert_eq!(f.iter().map(|p| p.id).collect::<Vec<_>>(), [3, 4, 1, 2, 5]);
+    }
 }

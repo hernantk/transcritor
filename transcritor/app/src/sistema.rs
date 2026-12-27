@@ -3,13 +3,17 @@
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -31,8 +35,21 @@ pub const ATALHOS: &[(&str, u32, u32)] = &[
     ("Desativado", 0, 0),
 ];
 
+/// Teclas para segurar durante o ditado. A Pause fica de fora: o teclado nao informa quando ela e solta.
+pub const TECLAS_DITADO: &[(&str, u32, u32)] = &[
+    ("Desligado", 0, 0),
+    ("Ctrl + Shift + Espaço", MOD_CONTROL.0 | MOD_SHIFT.0, 0x20),
+    ("F8", 0, 0x77),
+    ("F9", 0, 0x78),
+];
+
+const ID_ATALHO: i32 = 1;
+const ID_DITADO: i32 = 2;
+
 pub enum Aviso {
     Atalho,
+    /// Tecla do ditado pressionada; traz o codigo dela.
+    Ditado(u32),
     /// Outra copia do programa foi aberta, talvez com arquivos.
     Abrir(Vec<PathBuf>),
     /// O instalador pediu para fechar.
@@ -49,6 +66,10 @@ fn janela() -> HWND {
 
 /// `true` se esta e a primeira copia do programa. O mutex vale ate o processo terminar.
 pub fn primeira_instancia() -> bool {
+    // Os testes da interface rodam ao lado do programa instalado, com dados proprios.
+    if cfg!(feature = "teste") {
+        return true;
+    }
     // SAFETY: chamada simples; o identificador fica aberto de proposito.
     unsafe {
         let m = CreateMutexW(None, false, w!("Local\\TranscritorInstanciaUnica"));
@@ -127,13 +148,15 @@ unsafe extern "system" fn tratar(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     };
     match m {
         WM_HOTKEY => {
-            avisar(Aviso::Atalho);
+            avisar(if w.0 as i32 == ID_DITADO { Aviso::Ditado((l.0 as u32) >> 16) } else { Aviso::Atalho });
             LRESULT(0)
         }
         MSG_ATALHO => {
-            let _ = UnregisterHotKey(Some(h), 1);
-            let Some(&(_, mods, tecla)) = ATALHOS.get(w.0) else { return LRESULT(0) };
-            let ok = tecla == 0 || RegisterHotKey(Some(h), 1, HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT, tecla).is_ok();
+            let id = l.0 as i32;
+            let _ = UnregisterHotKey(Some(h), id);
+            let lista = if id == ID_DITADO { TECLAS_DITADO } else { ATALHOS };
+            let Some(&(_, mods, tecla)) = lista.get(w.0) else { return LRESULT(0) };
+            let ok = tecla == 0 || RegisterHotKey(Some(h), id, HOT_KEY_MODIFIERS(mods) | MOD_NOREPEAT, tecla).is_ok();
             LRESULT(ok as isize)
         }
         WM_COPYDATA => {
@@ -156,8 +179,90 @@ unsafe extern "system" fn tratar(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
 
 /// Troca o atalho global. `false` quando a combinacao ja pertence a outro programa.
 pub fn definir_atalho(indice: i32) -> bool {
+    registrar(ID_ATALHO, indice)
+}
+
+/// Troca a tecla do ditado, com o mesmo retorno de `definir_atalho`.
+pub fn definir_ditado(indice: i32) -> bool {
+    registrar(ID_DITADO, indice)
+}
+
+fn registrar(id: i32, indice: i32) -> bool {
     // SAFETY: envio sincrono para a janela deste processo.
-    unsafe { SendMessageW(janela(), MSG_ATALHO, Some(WPARAM(indice.max(0) as usize)), None).0 == 1 }
+    unsafe { SendMessageW(janela(), MSG_ATALHO, Some(WPARAM(indice.max(0) as usize)), Some(LPARAM(id as isize))).0 == 1 }
+}
+
+pub fn pressionada(tecla: u32) -> bool {
+    // SAFETY: so consulta o estado de uma tecla.
+    unsafe { GetAsyncKeyState(tecla as i32) < 0 }
+}
+
+/// Espera o usuario soltar Ctrl, Shift, Alt e Win. `false` se ele nao soltar a tempo.
+pub fn esperar_modificadores(limite: Duration) -> bool {
+    let t0 = Instant::now();
+    while [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|t| pressionada(t.0 as u32)) {
+        if t0.elapsed() > limite {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+pub fn ctrl_v() {
+    let tecla = |vk: VIRTUAL_KEY, marcas: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: marcas, ..Default::default() } },
+    };
+    let v = [
+        tecla(VK_CONTROL, KEYBD_EVENT_FLAGS(0)),
+        tecla(VK_V, KEYBD_EVENT_FLAGS(0)),
+        tecla(VK_V, KEYEVENTF_KEYUP),
+        tecla(VK_CONTROL, KEYEVENTF_KEYUP),
+    ];
+    // SAFETY: a lista vive durante a chamada.
+    unsafe { SendInput(&v, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Janela que recebe o que o usuario digita.
+pub fn janela_em_uso() -> isize {
+    // SAFETY: consulta simples.
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+fn processo_da(janela: isize) -> u32 {
+    let mut pid = 0;
+    // SAFETY: uma janela que ja fechou devolve 0.
+    unsafe { GetWindowThreadProcessId(HWND(janela as *mut _), Some(&mut pid)) };
+    pid
+}
+
+pub fn e_deste_programa(janela: isize) -> bool {
+    processo_da(janela) == std::process::id()
+}
+
+/// A janela e de um programa aberto como administrador, e este nao e?
+pub fn protegida(janela: isize) -> bool {
+    // SAFETY: os identificadores sao fechados pelo `Owned`.
+    let elevado = |p: HANDLE| unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(p, TOKEN_QUERY, &mut t).ok()?;
+        let t = windows::core::Owned::new(t);
+        let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0);
+        GetTokenInformation(*t, TokenElevation, Some(&mut e as *mut _ as *mut _), std::mem::size_of_val(&e) as u32, &mut n).ok()?;
+        Some(e.TokenIsElevated != 0)
+    };
+    // SAFETY: idem.
+    unsafe {
+        if janela == 0 || elevado(GetCurrentProcess()) == Some(true) {
+            return false;
+        }
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processo_da(janela)) {
+            // Sem permissao para consultar, o outro processo tem mais privilegios que este.
+            Ok(p) => elevado(*windows::core::Owned::new(p)).unwrap_or(true),
+            Err(e) => e.code() == E_ACCESSDENIED,
+        }
+    }
 }
 
 struct AreaAberta;
@@ -181,22 +286,103 @@ impl Drop for AreaAberta {
 }
 
 pub fn copiar_texto(t: &str) -> bool {
-    let w: Vec<u16> = t.replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+    trocar_area(&[(CF_TEXTO, em_bytes(t))])
+}
+
+/// Copia sem deixar rastro no historico da area de transferencia (Win+V) nem na nuvem.
+pub fn copiar_passageiro(t: &str) -> bool {
+    let mut dados = vec![(CF_TEXTO, em_bytes(t))];
+    dados.extend(sem_historico());
+    trocar_area(&dados)
+}
+
+fn em_bytes(t: &str) -> Vec<u8> {
+    t.replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+}
+
+/// Marcas que o Windows define para dados que nao devem ser guardados.
+fn sem_historico() -> [(u32, Vec<u8>); 2] {
+    // SAFETY: registra nomes fixos.
+    let f = |nome| unsafe { RegisterClipboardFormatW(nome) };
+    [(f(w!("CanIncludeInClipboardHistory")), vec![0; 4]), (f(w!("CanUploadToCloudClipboard")), vec![0; 4])]
+}
+
+fn trocar_area(dados: &[(u32, Vec<u8>)]) -> bool {
     let Some(_a) = AreaAberta::nova() else { return false };
+    // SAFETY: so roda com a area aberta.
+    if unsafe { EmptyClipboard() }.is_err() {
+        return false;
+    }
+    // `fold` e nao `all`: um formato recusado nao impede os outros.
+    dados.iter().fold(true, |ok, (f, d)| por_na_area(*f, d) && ok)
+}
+
+/// Precisa da area aberta.
+fn por_na_area(formato: u32, dados: &[u8]) -> bool {
     // SAFETY: a memoria passa a pertencer ao Windows quando SetClipboardData da certo.
     unsafe {
-        if EmptyClipboard().is_err() {
-            return false;
-        }
-        let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) else { return false };
-        let p = GlobalLock(m) as *mut u16;
+        let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, dados.len()) else { return false };
+        let p = GlobalLock(m) as *mut u8;
         if p.is_null() {
             return false;
         }
-        std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+        std::ptr::copy_nonoverlapping(dados.as_ptr(), p, dados.len());
         let _ = GlobalUnlock(m);
-        SetClipboardData(CF_TEXTO, Some(HANDLE(m.0))).is_ok()
+        SetClipboardData(formato, Some(HANDLE(m.0))).is_ok()
     }
+}
+
+/// Muda a cada copia feita por qualquer programa.
+pub fn marca_da_area() -> u32 {
+    // SAFETY: consulta simples.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Copia do que esta na area de transferencia. `None` se ela nao puder ser aberta.
+pub fn guardar_area() -> Option<Vec<(u32, Vec<u8>)>> {
+    let _a = AreaAberta::nova()?;
+    let mut v = Vec::new();
+    let mut f = 0;
+    // SAFETY: os dados sao lidos com a area aberta, e so dos formatos que ficam em memoria comum.
+    unsafe {
+        loop {
+            f = EnumClipboardFormats(f);
+            if f == 0 {
+                return Some(v);
+            }
+            if !em_memoria(f) {
+                continue;
+            }
+            let Ok(h) = GetClipboardData(f) else { continue };
+            let g = HGLOBAL(h.0);
+            let (n, p) = (GlobalSize(g), GlobalLock(g) as *const u8);
+            if !p.is_null() {
+                v.push((f, std::slice::from_raw_parts(p, n).to_vec()));
+                let _ = GlobalUnlock(g);
+            }
+        }
+    }
+}
+
+/// Imagens tambem existem como CF_DIB, que fica em memoria; os formatos com objeto grafico sao pulados.
+/// Os dois do OLE apontam para o programa que copiou e nao valem depois da troca.
+fn em_memoria(f: u32) -> bool {
+    if matches!(f, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF) {
+        return false;
+    }
+    let mut b = [0u16; 32];
+    // SAFETY: escreve no maximo o tamanho de `b`.
+    let n = unsafe { GetClipboardFormatNameW(f, &mut b) }.max(0) as usize;
+    !matches!(String::from_utf16_lossy(&b[..n]).as_str(), "DataObject" | "Ole Private Data")
+}
+
+/// Poe de volta o que `guardar_area` leu, sem repetir a entrada no historico do Windows.
+pub fn devolver_area(dados: &[(u32, Vec<u8>)]) -> bool {
+    let mut v = dados.to_vec();
+    if !v.is_empty() {
+        v.extend(sem_historico().into_iter().filter(|(f, _)| dados.iter().all(|d| d.0 != *f)));
+    }
+    trocar_area(&v)
 }
 
 /// Arquivos copiados no Explorador (ou o caminho de um arquivo copiado como texto).
@@ -339,4 +525,35 @@ pub fn espaco_livre(p: &std::path::Path) -> Option<u64> {
     // SAFETY: caminho terminado em zero pela HSTRING.
     unsafe { GetDiskFreeSpaceExW(&HSTRING::from(p), Some(&mut n), None, None).ok()? };
     Some(n)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Mexe na area de transferencia de verdade e a devolve no fim. Rodar com `-- --ignored`.
+    #[test]
+    #[ignore]
+    fn area_volta_ao_que_era() {
+        let do_usuario = guardar_area().unwrap();
+        // SAFETY: registra um nome fixo.
+        let html = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+        // Imagem CF_DIB de 1x1: o Windows cria sozinho o CF_BITMAP, que nao pode ser lido como memoria.
+        let mut dib = vec![0u8; 44];
+        (dib[0], dib[4], dib[8], dib[12], dib[14], dib[40]) = (40, 1, 1, 1, 32, 200);
+        let posto = [(CF_TEXTO, em_bytes("olá\nmundo")), (html, b"<b>ol\xc3\xa1</b>\0".to_vec()), (8, dib)];
+        let ok = trocar_area(&posto);
+        let antes = guardar_area();
+        let marca = marca_da_area();
+        let copiou = copiar_passageiro("ditado");
+        let mudou = marca_da_area() != marca;
+        let voltou = devolver_area(antes.as_ref().unwrap());
+        let depois = guardar_area().unwrap();
+        devolver_area(&do_usuario);
+        assert!(ok && copiou && mudou && voltou);
+        // A memoria pode vir arredondada para cima: compara so o comeco.
+        for (f, d) in &posto {
+            assert!(depois.iter().any(|x| x.0 == *f && x.1.starts_with(d)), "formato {f}");
+        }
+    }
 }

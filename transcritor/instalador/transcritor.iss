@@ -1,6 +1,6 @@
 ; Instalador do Transcritor (Inno Setup 6.7). Chamado por compilar.ps1, que define Versao, Origem e Saida.
 #ifndef Versao
-  #define Versao "1.2.0"
+  #define Versao "1.3.0"
 #endif
 #ifndef Origem
   #define Origem "..\dist\Transcritor"

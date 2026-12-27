@@ -72,7 +72,7 @@ fn erro_io(e: std::io::Error) -> ErroAudio {
 }
 
 /// Remove valores invalidos e levanta gravacoes muito baixas, sem amplificar silencio.
-fn normalizar(mut p: Vec<f32>) -> Vec<f32> {
+pub fn normalizar(mut p: Vec<f32>) -> Vec<f32> {
     let mut pico = 0f32;
     for x in p.iter_mut() {
         if !x.is_finite() {

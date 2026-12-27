@@ -69,6 +69,9 @@ export global App {
     in-out property <int> atalho;
     in property <[string]> atalhos;
     in property <string> atalho-erro;
+    in-out property <int> ditado;       // 0 = desligado
+    in property <[string]> teclas-ditado;
+    in property <string> ditado-erro;
     in property <string> motor;
     in property <string> versao;
 
@@ -416,6 +419,12 @@ component Ajustes inherits Rectangle {
                 titulo: "Transcrever áudios baixados do WhatsApp";
                 descricao: "Quando você baixa um áudio no WhatsApp deste computador, o texto é feito sozinho e uma notificação avisa. Vigia a pasta do WhatsApp e a de Downloads.";
                 Switch { checked <=> App.vigiar; toggled => { App.mudou(); } accessible-label: "Transcrever áudios baixados do WhatsApp"; }
+            }
+            Linha {
+                titulo: "Ditar segurando uma tecla";
+                descricao: App.ditado-erro != "" ? App.ditado-erro
+                    : "Segure a tecla, fale em português e solte: o texto entra no programa em que você estiver digitando. O microfone só é usado enquanto a tecla estiver pressionada.";
+                ComboBox { width: 180px; model: App.teclas-ditado; current-index <=> App.ditado; selected => { App.mudou(); } accessible-label: "Tecla do ditado"; }
             }
             Linha {
                 titulo: "Atalho para abrir";

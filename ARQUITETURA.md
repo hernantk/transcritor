@@ -102,6 +102,20 @@ O WhatsApp para Windows só grava um áudio como arquivo quando o usuário mexe 
 
 Medido neste PC (RX 6700 XT), da gravação do arquivo até a notificação na tela: 1 s para um áudio de 6 s. Em um de 6 min, "Transcrevendo" apareceu em 1,9 s e o texto em 4,8 s. Os testes usaram pastas próprias (variável `TRANSCRITOR_VIGIAR`) e a pasta Downloads real; o botão de baixar do WhatsApp não foi testado.
 
+## Ditado
+
+Segurar a tecla grava, soltar transcreve e cola. A ideia veio do [Hex](https://anoma.ly/hex/); o código é próprio.
+
+- **Tecla:** `RegisterHotKey` avisa quando ela é pressionada e `GetAsyncKeyState` consulta só ela até ser solta. Um gancho de teclado (`WH_KEYBOARD_LL`) daria mais opções de tecla, mas faria o programa ver tudo o que é digitado e costuma alarmar antivírus.
+- **Microfone (`microfone.rs`):** WASAPI, já convertido pelo Windows para 16 kHz mono. O som fica só na memória. Continua por 150 ms depois de soltar e para sozinho em 5 minutos.
+- **Fila:** o ditado entra na frente dos arquivos que esperam, mas não interrompe o que está em andamento. O idioma é sempre português. Pausas não viram parágrafos, porque uma quebra de linha poderia enviar uma mensagem ou executar um comando.
+- **Colar (`ditado.rs`):** guarda a área de transferência, copia o texto, envia Ctrl+V e, depois de 500 ms, devolve o que havia. O texto ditado não entra no histórico do Windows (Win+V). Formatos que não ficam em memória comum, como metarquivos, não são devolvidos.
+- **Janela errada:** se o usuário trocou de janela antes de o texto ficar pronto, nada é colado; o texto fica copiado e um aviso explica.
+- **Aviso na tela (`balao.rs`):** janela própria do Windows que não recebe foco nem cliques. Com o Slint, mostrar a janela tiraria o foco do programa em que o texto vai entrar.
+- **Programas abertos como administrador:** o Windows esconde deste programa o estado da tecla e recusa a colagem. O aviso aparece ao pressionar.
+
+Medido neste PC (RX 6700 XT, modo Rápido, motor já aberto): o microfone abre em cerca de 75 ms, e uma fala de 6,3 s levou de 87 a 126 ms para virar texto na janela (6 repetições, contadas a partir do som já entregue à fila; os 150 ms depois de soltar a tecla não entram na conta).
+
 ## GPU e CPU
 
 - **Vulkan** na GPU: o mesmo instalador serve para AMD, NVIDIA e Intel. CUDA só atenderia NVIDIA e aumentaria muito o pacote.
@@ -119,7 +133,7 @@ Medido neste PC (RX 6700 XT), da gravação do arquivo até a notificação na t
 | MP3, M4A, AAC, WAV | Symphonia; o que ela não abre vai para o Media Foundation do Windows |
 | Histórico e busca | SQLite com FTS5 |
 | Download | ureq, com o TLS do Windows |
-| Atalho, colar, instância única | API do Windows |
+| Atalho, colar, microfone, instância única | API do Windows |
 | Instalador | Inno Setup, por usuário, sem pedir administrador |
 
 ## Tempos medidos no programa pronto
@@ -151,6 +165,7 @@ Limites:
 - O "Compartilhar" funcionou por inteiro em um computador com Windows 11 em 25/12/2026: registro como administrador pelo instalador e uma mensagem de voz do WhatsApp entregue ao programa. Falta testar a remoção do pacote registrado ao desinstalar.
 - A primeira transcrição depois de instalar levou 18,5 s para 15 s de áudio, com o download dos outros modelos em andamento. As seguintes levaram 0,2 s para 7 s de áudio. A causa da demora inicial não foi investigada.
 - Arrastar com o mouse, o menu "Abrir com" do Explorador, o ícone ao lado do relógio e o pressionar do atalho não foram exercitados à mão: os testes acionaram o código que cada um chama.
+- No ditado, a fala do teste foi gerada por voz sintética e entregue direto à fila; a tecla foi simulada e o microfone real gravou só o ambiente. Falta testar com uma pessoa falando, em programas como WhatsApp, Word e navegador, com microfone Bluetooth, com o microfone bloqueado pelo Windows e em programa aberto como administrador.
 - Só houve teste em uma máquina, com placa AMD e Windows 11. Falta testar NVIDIA, Intel e Windows 10.
 - Não foram testados arquivos HE-AAC nem a pergunta do desinstalador sobre apagar os dados.
 - Com ruído muito alto, cerca de uma em cada três palavras sai errada.

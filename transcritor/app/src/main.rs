@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod balao;
 mod config;
+mod ditado;
 mod fila;
 mod historico;
 mod idioma;
+mod microfone;
 mod modelos;
 mod motor;
 mod notificacao;
@@ -14,7 +17,7 @@ mod sistema;
 mod vigia;
 
 use config::{Config, Modo};
-use fila::{Evento, Fila, Pedido};
+use fila::{Evento, Fila, Fonte, Pedido, Resultado};
 use historico::{Historico, Registro};
 use modelos::Grupo;
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
@@ -54,6 +57,8 @@ struct Estado {
     config: Config,
     historico: Option<Historico>,
     itens: Vec<Item>,
+    /// Ditados em andamento e a janela em que cada texto vai entrar. Nao aparecem na lista de audios.
+    ditados: Vec<(i64, isize)>,
     lista: Rc<VecModel<ItemFila>>,
     registros: Vec<Registro>,
     lista_hist: Rc<VecModel<ItemHistorico>>,
@@ -137,6 +142,8 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
     app.set_usar_gpu(config.usar_gpu);
     app.set_tema(config.tema);
     app.set_atalho(config.atalho.clamp(0, sistema::ATALHOS.len() as i32 - 1));
+    app.set_teclas_ditado(textos(sistema::TECLAS_DITADO.iter().map(|a| a.0)));
+    app.set_ditado(config.ditado.clamp(0, sistema::TECLAS_DITADO.len() as i32 - 1));
     app.set_com_windows(sistema::inicia_com_windows());
     app.set_motor("Deixa tudo bem mais rápido quando há uma placa compatível.".into());
     pintar(&janela, config.tema);
@@ -147,6 +154,7 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
         fila: fila.clone(),
         historico: Historico::abrir(&dados.join("historico.db")).ok(),
         itens: Vec::new(),
+        ditados: Vec::new(),
         lista,
         registros: Vec::new(),
         lista_hist,
@@ -165,8 +173,14 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
     ligar(&janela, &bandeja);
 
     sistema::iniciar(Box::new(|a| {
+        if let sistema::Aviso::Ditado(tecla) = a {
+            // Sem passar pela interface, para o microfone abrir o quanto antes.
+            ditado::gravar(tecla, |pcm, alvo| na_interface(move |s| s.ditar(pcm, alvo)));
+            return na_interface(|s| s.fila.aquecer());
+        }
         let _ = slint::invoke_from_event_loop(move || match a {
             sistema::Aviso::Atalho => alternar_janela(),
+            sistema::Aviso::Ditado(_) => {}
             sistema::Aviso::Sair => {
                 let _ = slint::quit_event_loop();
             }
@@ -180,6 +194,9 @@ fn abrir(escondido: bool, arquivos: Vec<PathBuf>) -> Result<(), slint::PlatformE
     com(|s| {
         if !sistema::definir_atalho(s.config.atalho) {
             s.janela.global::<App>().set_atalho_erro(ATALHO_OCUPADO.into());
+        }
+        if !sistema::definir_ditado(s.config.ditado) {
+            s.janela.global::<App>().set_ditado_erro(ATALHO_OCUPADO.into());
         }
         s.chegaram(arquivos, 350);
     });
@@ -302,7 +319,7 @@ fn ligar(janela: &Janela, bandeja: &Bandeja) {
             item.andamento = "Na fila".into();
             (item.falha, item.texto, item.original, item.info) = Default::default();
             item.progresso = 0.0;
-            let p = Pedido { id, arquivo: item.arquivo.clone(), idioma: codigo.into() };
+            let p = Pedido { id, fonte: Fonte::Arquivo(item.arquivo.clone()), idioma: codigo.into() };
             // O texto novo substitui o antigo no historico.
             s.apagar_registro(registro);
             s.fila.adicionar(p);
@@ -543,7 +560,7 @@ impl Estado {
             sozinho,
         });
         if pode {
-            self.fila.adicionar(Pedido { id, arquivo: p, idioma: "auto".into() });
+            self.fila.adicionar(Pedido { id, fonte: Fonte::Arquivo(p), idioma: "auto".into() });
         }
         id
     }
@@ -552,7 +569,56 @@ impl Estado {
         self.itens.iter().any(|i| matches!(i.situacao, Situacao::Esperando | Situacao::Processando))
     }
 
+    fn ditar(&mut self, pcm: Vec<f32>, alvo: isize) {
+        let id = self.proximo_id;
+        self.proximo_id += 1;
+        self.ditados.push((id, alvo));
+        // Portugues fixo: em falas curtas, a deteccao de idioma erra mais.
+        self.fila.adicionar(Pedido { id, fonte: Fonte::Ditado(pcm), idioma: "pt".into() });
+    }
+
+    fn evento_ditado(&mut self, id: i64, alvo: isize, e: Evento) {
+        match e {
+            Evento::Pronto { mut r, .. } => {
+                r.texto = ditado::em_uma_linha(&r.texto);
+                self.registrar("Ditado".into(), &r);
+                ditado::entregar(r.texto, alvo);
+            }
+            Evento::Falhou { mensagem, .. } if mensagem == fila::SEM_FALA => ditado::terminar("Nenhuma fala ouvida. Confira o microfone"),
+            Evento::Falhou { mensagem, .. } => ditado::terminar(&mensagem),
+            Evento::Cancelado { .. } => ditado::terminar(""),
+            _ => return,
+        }
+        self.ditados.retain(|d| d.0 != id);
+    }
+
+    /// Grava no historico; o `id` fica 0 se nao der.
+    fn registrar(&mut self, nome: String, r: &Resultado) -> Registro {
+        let mut reg = Registro {
+            id: 0,
+            nome,
+            data: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+            duracao_ms: r.duracao_ms,
+            idioma: r.idioma.clone(),
+            texto: r.texto.clone(),
+            original: r.original.clone(),
+            tempo_ms: r.tempo_ms,
+        };
+        reg.id = self.historico.as_ref().and_then(|h| h.inserir(&reg).ok()).unwrap_or(0);
+        if reg.id == 0 {
+            self.avisar("O texto não foi salvo no histórico");
+        }
+        if self.janela.global::<App>().get_aba() == 1 {
+            let b = self.janela.global::<App>().get_busca();
+            self.buscar(&b);
+        }
+        reg
+    }
+
     fn evento(&mut self, e: Evento) {
+        if let Some(&(id, alvo)) = self.ditados.iter().find(|d| Some(d.0) == e.id()) {
+            return self.evento_ditado(id, alvo, e);
+        }
         match e {
             Evento::Motor(t) => self.janela.global::<App>().set_motor(t.into()),
             Evento::Comecou { id } => {
@@ -593,17 +659,7 @@ impl Estado {
             }
             Evento::Pronto { id, r } => {
                 let Some(nome) = self.itens.iter().find(|i| i.id == id).map(|i| i.nome.clone()) else { return };
-                let mut reg = Registro {
-                    id: 0,
-                    nome,
-                    data: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
-                    duracao_ms: r.duracao_ms,
-                    idioma: r.idioma.clone(),
-                    texto: r.texto.clone(),
-                    original: r.original.clone(),
-                    tempo_ms: r.tempo_ms,
-                };
-                reg.id = self.historico.as_ref().and_then(|h| h.inserir(&reg).ok()).unwrap_or(0);
+                let reg = self.registrar(nome, &r);
                 if self.config.copiar_sozinho {
                     self.copiados.push(r.texto.clone());
                     let t = self.copiados.join("\n\n");
@@ -620,13 +676,6 @@ impl Estado {
                     i.original = r.original;
                     i.registro = reg.id;
                 });
-                if reg.id == 0 {
-                    self.avisar("O texto não foi salvo no histórico");
-                }
-                if self.janela.global::<App>().get_aba() == 1 {
-                    let b = self.janela.global::<App>().get_busca();
-                    self.buscar(&b);
-                }
             }
         }
     }
@@ -851,7 +900,7 @@ impl Estado {
         for i in self.itens.iter_mut().filter(|i| i.andamento == "Esperando o download") {
             i.detalhe = "Na fila".into();
             i.andamento = "Na fila".into();
-            self.fila.adicionar(Pedido { id: i.id, arquivo: i.arquivo.clone(), idioma: "auto".into() });
+            self.fila.adicionar(Pedido { id: i.id, fonte: Fonte::Arquivo(i.arquivo.clone()), idioma: "auto".into() });
         }
         self.refazer_lista();
         self.mostrar_painel();
@@ -867,6 +916,7 @@ impl Estado {
         self.config.usar_gpu = app.get_usar_gpu();
         self.config.tema = app.get_tema();
         self.config.atalho = app.get_atalho();
+        self.config.ditado = app.get_ditado();
         if self.config == antes {
             return;
         }
@@ -876,6 +926,10 @@ impl Estado {
         if self.config.atalho != antes.atalho {
             let ok = sistema::definir_atalho(self.config.atalho);
             app.set_atalho_erro(if ok { "" } else { ATALHO_OCUPADO }.into());
+        }
+        if self.config.ditado != antes.ditado {
+            let ok = sistema::definir_ditado(self.config.ditado);
+            app.set_ditado_erro(if ok { "" } else { ATALHO_OCUPADO }.into());
         }
         self.config.gravar(&config::pasta_dados());
         self.fila.configurar(self.config.clone());
